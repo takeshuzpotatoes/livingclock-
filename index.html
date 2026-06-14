@@ -1,0 +1,271 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Living Clock</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #050d08;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+      font-family: 'Georgia', serif;
+      color: #a8c5a0;
+    }
+
+    canvas { display: block; }
+
+    /* idk why i need this much letter spacing but it looks better */
+    #timeLabel {
+      margin-top: 28px;
+      font-size: 0.78rem;
+      letter-spacing: 0.35em;
+      color: #3a5c3a;
+      text-transform: uppercase;
+      user-select: none;
+    }
+
+    #hint {
+      position: fixed;
+      bottom: 24px;
+      font-size: 0.62rem;
+      letter-spacing: 0.2em;
+      color: #1f3320;
+      text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="timeLabel">—</div>
+<div id="hint">each ring is an hour &nbsp;·&nbsp; branches are minutes &nbsp;·&nbsp; pulse is seconds</div>
+
+<script>
+
+var canvas = document.getElementById('c')
+var ctx = canvas.getContext('2d')
+
+// tried using window.innerWidth directly everywhere but it got messy
+var SIZE = Math.min(window.innerWidth, window.innerHeight, 640)
+canvas.width = SIZE
+canvas.height = SIZE
+
+var cx = SIZE / 2
+var cy = SIZE / 2
+
+// this is just lerp basically
+function mapRange(v, a, b, c, d) {
+  return c + (d - c) * ((v - a) / (b - a))
+}
+
+// stolen from stackoverflow lol, makes animations feel less robotic
+function ease(t) {
+  return t < 0.5 ? 2*t*t : -1+(4-2*t)*t
+}
+
+var pulse = 0
+
+// draws one ring — hour tells us which ring, total is how many rings exist rn
+function drawRing(hour, total, secs) {
+  var prog = (hour + 1) / 12
+  var baseR = mapRange(prog, 0, 1, SIZE * 0.04, SIZE * 0.38)
+
+  // outer rings wobble more, felt right
+  var wAmt = mapRange(prog, 0, 1, 2, 9)
+
+  // each ring needs a different offset or they all wobble in sync and look weird
+  // 37.4 is arbitrary, tried 30 and 45 first, this looked best
+  var rphase = hour * 37.4
+
+  ctx.beginPath()
+
+  // 180 points per ring — good enough, 360 was no visible difference on this size
+  for (var i = 0; i <= 180; i++) {
+    var angle = (i / 180) * Math.PI * 2
+
+    var w1 = Math.sin(angle * 3 + rphase + pulse * Math.PI * 2) * wAmt
+    var w2 = Math.sin(angle * 7 - rphase * 0.5 + pulse * Math.PI) * (wAmt * 0.4)
+    var w3 = Math.cos(angle * 5 + rphase * 0.3) * (wAmt * 0.3)
+
+    var r = baseR + w1 + w2 + w3
+    var x = cx + Math.cos(angle) * r
+    var y = cy + Math.sin(angle) * r
+
+    if (i === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+
+  ctx.closePath()
+
+  var isLast = (hour === total - 1)
+
+  // current ring glows a bit brighter
+  var lness = isLast ? 0.55 : mapRange(prog, 0, 1, 0.12, 0.28)
+  var alph = isLast ? 0.9 : mapRange(prog, 0, 1, 0.5, 0.3)
+  var hue = isLast ? 125 : mapRange(prog, 0, 1, 130, 95)
+
+  ctx.strokeStyle = 'hsla(' + hue + ', 35%, ' + (lness*100) + '%, ' + alph + ')'
+  ctx.lineWidth = isLast ? 1.8 : 0.9
+  ctx.stroke()
+}
+
+function drawBranches(mins, secs) {
+  var outerR = SIZE * 0.38
+
+  // minimum 3 branches even at 0 minutes so it doesnt look empty
+  var numBranches = Math.max(3, Math.floor(mapRange(mins, 0, 59, 3, 24)))
+
+  for (var i = 0; i < numBranches; i++) {
+    var angle = (i / numBranches) * Math.PI * 2 - Math.PI / 2
+
+    var sx = cx + Math.cos(angle) * outerR
+    var sy = cy + Math.sin(angle) * outerR
+
+    var blen = mapRange(mins, 0, 59, SIZE * 0.03, SIZE * 0.12)
+    // tiny jitter on branch length so they look alive
+    blen = blen + Math.sin(pulse * Math.PI * 2 + i) * 3
+
+    var spread = mapRange(mins, 0, 59, 0.05, 0.3)
+    var bangle = angle + Math.sin(i * 1.7) * spread
+
+    var ex = sx + Math.cos(bangle) * blen
+    var ey = sy + Math.sin(bangle) * blen
+
+    ctx.beginPath()
+    ctx.moveTo(sx, sy)
+    ctx.lineTo(ex, ey)
+    ctx.strokeStyle = 'hsla(110, 40%, 40%, 0.5)'
+    ctx.lineWidth = 0.8
+    ctx.stroke()
+
+    // sub branches only appear after 20 mins
+    // TODO: maybe make this gradual instead of a hard cutoff
+    if (mins > 20) {
+      var slen = blen * 0.4
+      // left and right sub branch
+      for (var side = -1; side <= 1; side += 2) {
+        var sa = bangle + side * 0.45
+        ctx.beginPath()
+        ctx.moveTo(ex, ey)
+        ctx.lineTo(ex + Math.cos(sa)*slen, ey + Math.sin(sa)*slen)
+        ctx.strokeStyle = 'hsla(110, 35%, 35%, 0.3)'
+        ctx.lineWidth = 0.5
+        ctx.stroke()
+      }
+    }
+  }
+}
+
+// the center blob that pulses every second
+function drawCore() {
+  var maxR = SIZE * 0.025
+  // pulse goes 0->1 each second so this throbs
+  var pr = maxR + Math.sin(pulse * Math.PI) * maxR * 0.6
+
+  var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, pr * 2.5)
+  g.addColorStop(0,   'hsla(140, 60%, 60%, ' + (0.4 + pulse * 0.3) + ')')
+  g.addColorStop(0.4, 'hsla(130, 50%, 35%, 0.15)')
+  g.addColorStop(1,   'hsla(120, 40%, 20%, 0)')
+
+  ctx.beginPath()
+  ctx.arc(cx, cy, pr * 2.5, 0, Math.PI * 2)
+  ctx.fillStyle = g
+  ctx.fill()
+
+  ctx.beginPath()
+  ctx.arc(cx, cy, pr, 0, Math.PI * 2)
+  ctx.fillStyle = 'hsla(140, 55%, 55%, 0.85)'
+  ctx.fill()
+}
+
+// 60 dots around the outside, lights up as seconds pass
+function drawSecondDots(secs) {
+  // this radius took forever to get right, dont change it
+  var dotR = SIZE * 0.435
+
+  for (var i = 0; i < 60; i++) {
+    var a = (i / 60) * Math.PI * 2 - Math.PI / 2
+    var x = cx + Math.cos(a) * dotR
+    var y = cy + Math.sin(a) * dotR
+
+    var lit = i <= secs
+
+    ctx.beginPath()
+    ctx.arc(x, y, lit ? 1.8 : 0.8, 0, Math.PI * 2)
+
+    if (lit) {
+      ctx.fillStyle = 'hsla(130, 60%, 60%, ' + mapRange(i, 0, secs, 0.3, 0.9) + ')'
+    } else {
+      ctx.fillStyle = 'hsla(130, 20%, 20%, 0.3)'
+    }
+
+    ctx.fill()
+  }
+}
+
+// background texture — faint lines from center outward
+// only built once because its the same every frame anyway
+var bgCanvas = document.createElement('canvas')
+bgCanvas.width = SIZE
+bgCanvas.height = SIZE
+var bgCtx = bgCanvas.getContext('2d')
+
+for (var li = 0; li < 60; li++) {
+  var la = (li / 60) * Math.PI * 2
+  bgCtx.beginPath()
+  bgCtx.moveTo(cx, cy)
+  bgCtx.lineTo(cx + Math.cos(la) * SIZE * 0.5, cy + Math.sin(la) * SIZE * 0.5)
+  bgCtx.strokeStyle = 'hsla(130, 20%, 15%, 0.07)'
+  bgCtx.lineWidth = 0.5
+  bgCtx.stroke()
+}
+
+// main loop
+function draw() {
+  var now = new Date()
+  var h = now.getHours() % 12
+  var m = now.getMinutes()
+  var s = now.getSeconds()
+  var ms = now.getMilliseconds()
+
+  // pulse resets every second, eased so it doesnt look mechanical
+  pulse = ease((s + ms / 1000) % 1)
+
+  ctx.clearRect(0, 0, SIZE, SIZE)
+  ctx.fillStyle = '#050d08'
+  ctx.fillRect(0, 0, SIZE, SIZE)
+
+  ctx.drawImage(bgCanvas, 0, 0)
+
+  // if hour is 0 (midnight/noon) still show 12 rings
+  var rings = h === 0 ? 12 : h
+  for (var ri = 0; ri < rings; ri++) {
+    drawRing(ri, rings, s)
+  }
+
+  drawBranches(m, s)
+  drawSecondDots(s)
+  drawCore()
+
+  // time label at bottom
+  var h12 = now.getHours() % 12 || 12
+  var ampm = now.getHours() >= 12 ? 'pm' : 'am'
+  var mm = m < 10 ? '0'+m : ''+m
+  var ss = s < 10 ? '0'+s : ''+s
+  document.getElementById('timeLabel').textContent = h12 + ' : ' + mm + ' : ' + ss + ' ' + ampm
+
+  requestAnimationFrame(draw)
+}
+
+draw()
+
+</script>
+</body>
+</html>
